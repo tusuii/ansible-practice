@@ -1,45 +1,79 @@
-# Multi-OS Ansible Practice Lab with Containerlab
+# Multi-OS Ansible Practice Lab & Microservices Stack (Containerlab)
 
 A production-style **Ansible** automation lab running on a **Debian Linux** control node managing a multi-OS fleet (**Ubuntu 24.04**, **Rocky Linux 9**, and **Alpine Linux 3.21**) orchestrated with **Containerlab** and **Docker**.
 
-This repository mirrors real-world Ansible engineering practices: dedicated non-root SSH access with key-only authentication, least-privilege `sudo` escalation, hand-written static YAML inventory, variable precedence (`defaults` → `group_vars` → `host_vars`), Jinja2 templates, idempotent handlers, modular roles, tags, and AES-256 encrypted secrets via Ansible Vault.
+The repository progresses from foundational multi-OS configuration management (**Phase 1**) to a complete, network-isolated 3-tier microservices deployment (**Level 1: Multi-User Task Manager**) featuring Nginx Round-Robin load balancing, stateless Flask/Gunicorn REST APIs, and an air-gapped MariaDB database managed over an SSH bastion (`ProxyCommand`).
 
 ---
 
 ## Table of Contents
 
-1. [Lab Architecture & Design Decisions](#lab-architecture--design-decisions)
+1. [Architecture & Network Topology](#architecture--network-topology)
 2. [Repository Directory Structure](#repository-directory-structure)
 3. [Prerequisites](#prerequisites)
 4. [Quickstart: Bootstrap From Scratch](#quickstart-bootstrap-from-scratch)
-5. [What Was Built & Practiced (Step-by-Step)](#what-was-built--practiced-step-by-step)
-6. [Command Reference & Explanations](#command-reference--explanations)
-7. [Real-World Gotchas & Troubleshooting](#real-world-gotchas--troubleshooting)
-8. [Git Hygiene & Security Policy](#git-hygiene--security-policy)
-9. [Teardown & Cleanup](#teardown--cleanup)
-10. [Planned Next Steps](#planned-next-steps)
+5. [Phase 1: Multi-OS Ansible Foundations](#phase-1-multi-os-ansible-foundations)
+6. [Level 1: Load-Balanced Microservices Stack](#level-1-load-balanced-microservices-stack)
+7. [Verification Suite (Isolation, Load Balancing & Persistence)](#verification-suite-isolation-load-balancing--persistence)
+8. [Command Reference & Explanations](#command-reference--explanations)
+9. [Real-World Gotchas & Troubleshooting](#real-world-gotchas--troubleshooting)
+10. [Git Hygiene & Security Policy](#git-hygiene--security-policy)
+11. [Teardown & Cleanup](#teardown--cleanup)
+12. [Roadmap (Level 2 & Observability)](#roadmap-level-2--observability)
 
 ---
 
-## Lab Architecture & Design Decisions
+## Architecture & Network Topology
 
-### Node Topology (`172.30.30.0/24`)
+### Network Diagram
 
-| Node Name | Container Image | OS Family | Package Manager | Management IP | Ansible Group | Effective `server_role` |
+```text
+                        [ Debian Host / Browser ]
+                                   |
+                         Host Port 80 -> :80
+                                   |
+                        +---------------------+
+                        |       alpine1       |
+                        |  Nginx Reverse Proxy|
+                        |  Serves / (Static)  |
+                        |  Proxies /api/ (RR) |
+                        +---------------------+
+                          | (eth0)         | (eth1)
+           172.30.30.31   |                | 10.10.10.31
+     [mgmt-ansible-lab]   |                |   [br-public: 10.10.10.0/24]
+     (172.30.30.0/24)     |                +--------------------+
+          |               |                |                    |
+          |       172.30.30.11     10.10.10.11          10.10.10.12
+          +-----> [ ubuntu1 ] <------------+                    |
+          |       (Gunicorn :8000)                              |
+          |               | 10.10.20.11 (eth2)                  |
+          |               |                             [ ubuntu2 ]
+          |               |                             (Gunicorn :8000)
+          |               |                                     | 10.10.20.12 (eth2)
+          |               +--------> [ br-db: 10.10.20.0/24 ] <-+
+          |                                     |
+          | (SSH ProxyCommand via ubuntu1)      | 10.10.20.21 (eth1)
+          + - - - - - - - - - - - - - > [ rocky1 (rocky-db) ]
+                                        MariaDB :3306 (network-mode: none)
+                                        Volume: ./data/mariadb -> /var/lib/mysql
+```
+
+### Node & Addressing Matrix
+
+| Node | Image & OS Family | Mgmt (`eth0`) | Public Tier (`br-public`) | Private DB Tier (`br-db`) | Ansible Group | Role & Exposed Ports |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `ubuntu1` | `clab-ansible-ubuntu:24.04` | Debian | `apt` | `172.30.30.11` | `web` | `web-server` (`group_vars/web.yml`) |
-| `ubuntu2` | `clab-ansible-ubuntu:24.04` | Debian | `apt` | `172.30.30.12` | `web` | `web-canary` (`host_vars/ubuntu2.yml`) |
-| `rocky1` | `clab-ansible-rocky:9` | RedHat | `dnf` | `172.30.30.21` | `db` | `database-primary` (`group_vars/db/vars.yml`) |
-| `alpine1` | `clab-ansible-alpine:3.21` | Alpine | `apk` | `172.30.30.31` | `edge` | `edge-gateway` (`group_vars/edge.yml`) |
+| `alpine1` | `clab-ansible-alpine:3.21` (`Alpine`) | `172.30.30.31` | `eth1`: `10.10.10.31` | *Isolated* | `edge` | Nginx static web + Round-Robin proxy (`80:80`) |
+| `ubuntu1` | `clab-ansible-ubuntu:24.04` (`Debian`) | `172.30.30.11` | `eth1`: `10.10.10.11` | `eth2`: `10.10.20.11` | `web` | Flask/Gunicorn API (`:8000`) + SSH Jump Host |
+| `ubuntu2` | `clab-ansible-ubuntu:24.04` (`Debian`) | `172.30.30.12` | `eth1`: `10.10.10.12` | `eth2`: `10.10.20.12` | `web` | Flask/Gunicorn API (`:8000`, canary host) |
+| `rocky1` | `clab-ansible-rocky:9` (`RedHat`) | *None (`network-mode: none`)* | *Isolated* | `eth1`: `10.10.20.21` | `db` | Air-gapped MariaDB (`:3306`) + persistent volume |
 
-### Key Architecture Choices
+### Core Design Choices
 
-* **Debian Host as Control Node:** Ansible runs directly on the host machine and connects to Containerlab containers over a dedicated Docker management bridge (`mgmt-ansible-lab`).
-* **Custom Management Subnet (`172.30.30.0/24`):** Containerlab's default `172.20.20.0/24` subnet often collides with existing Docker Compose networks. Defining an explicit `mgmt:` block isolates this lab and allows pinned static IPs.
-* **Key-Only SSH + Non-Root `ansible` User:** Rather than using the Ansible Docker connection plugin or direct `root` SSH, each image creates a dedicated `ansible` user with passwordless `sudo`, disables root login (`PermitRootLogin no`), and disables password auth (`PasswordAuthentication no`).
-* **Hand-Written Static Inventory:** While Containerlab auto-generates an `ansible-inventory.yml`, this lab uses a hand-crafted `ansible/inventory.yml` to mirror production inventory design and multi-tier group layouts.
-* **Lightweight `sshd` as PID 1:** Each container runs `/usr/sbin/sshd -D -e` directly in the foreground for sub-second boot times and zero cgroup v2 friction.
-* **FreeBSD Deferred to Phase 2:** Containerlab runs FreeBSD (`kind: freebsd`) as a QEMU VM inside Docker (`vrnetlab`), which requires hardware virtualization (`/dev/kvm`). Because `/dev/kvm` was unavailable on the host, Phase 1 focuses on three native Linux OS families (`Debian`, `RedHat`, `Alpine`).
+* **True Layer-3 Database Isolation:** `rocky1` runs with `network-mode: none` and attaches exclusively to `br-db` (`10.10.20.21/24`). Neither `alpine1` nor the Debian host has an IP route to `rocky1`.
+* **SSH Bastion (`ProxyCommand`):** Ansible manages `rocky1` over `10.10.20.21` by tunneling SSH through `ubuntu1` (`172.30.30.11`).
+* **Ansible-Managed `/etc/hosts`:** Because custom Containerlab bridges do not register in Docker DNS, `roles/common` manages `/etc/hosts` in place across all nodes (`alpine1`, `ubuntu1`, `ubuntu2`, `rocky-db`).
+* **Daemon Supervision Without `systemd`:** Containers run `/usr/sbin/sshd -D -e` as PID 1 for fast startup; Ansible manages `nginx`, `gunicorn`, and `mariadbd` directly as idempotent background processes.
+* **Persistent Database Volume:** Host `./data/mariadb` is bind-mounted to `/var/lib/mysql` on `rocky1` so data survives `containerlab destroy` and redeploys.
 
 ---
 
@@ -47,46 +81,55 @@ This repository mirrors real-world Ansible engineering practices: dedicated non-
 
 ```text
 network-lab/
-├── .gitignore                              # Blocks private SSH keys, vault passwords, & clab runtime state
-├── README.md                               # Project documentation & command guide
-├── ansible-lab.clab.yml                    # Containerlab topology with static mgmt-ipv4 assignments
+├── .gitignore                              # Excludes private SSH keys, vault pass files, clab-*/, & data/
+├── README.md                               # Full lab guide, architecture, & command reference
+├── ansible-lab.clab.yml                    # Containerlab topology (mgmt + br-public + br-db + binds)
+├── docs/
+│   └── level1-architecture.md              # Level 1 design resolutions, network diagram, & API contract
+├── data/
+│   └── mariadb/                            # Persistent MariaDB data directory (gitignored)
+├── app/
+│   ├── frontend/                           # Static SPA deployed to /var/www/task-frontend on alpine1
+│   │   ├── index.html                      # Multi-user Task Manager UI with live backend footer badge
+│   │   ├── style.css                       # Responsive dark-mode layout & ubuntu1/ubuntu2 badges
+│   │   └── app.js                          # Fetch client for /api/tasks + live served_by updates
+│   └── backend/                            # Stateless Flask API deployed to /opt/task-backend on web nodes
+│       ├── app.py                          # REST endpoints (/api/health, /api/tasks) + auto-schema init
+│       └── requirements.txt                # Flask, gunicorn, PyMySQL
 └── ansible/
-    ├── ansible.cfg                         # Local Ansible behavior (SSH pipelining, YAML output, nocows)
-    ├── inventory.yml                       # Production-style static YAML inventory (web, db, edge)
-    ├── site.yml                            # Master entry-point playbook (roles, secrets, tags)
+    ├── ansible.cfg                         # SSH pipelining, YAML output, nocows, auto_silent Python
+    ├── inventory.yml                       # Static inventory with public_ip, db_ip, & rocky1 ProxyCommand
+    ├── site.yml                            # Master playbook orchestrating common -> db -> web -> edge
     ├── images/
-    │   ├── Dockerfile.ubuntu               # Ubuntu 24.04 + sshd + python3 + sudo + ansible user
-    │   ├── Dockerfile.alpine               # Alpine 3.21  + sshd + python3 + sudo + ansible user
-    │   └── Dockerfile.rocky                # Rocky 9      + sshd + python3 + sudo + ansible user
+    │   ├── Dockerfile.ubuntu               # Ubuntu 24.04 + sshd + python3 + sudo + iproute2
+    │   ├── Dockerfile.alpine               # Alpine 3.21  + sshd + python3 + sudo
+    │   └── Dockerfile.rocky                # Rocky 9      + sshd + python3 + PyMySQL + mariadb-server
     ├── keys/
-    │   └── .gitkeep                        # Keeps empty folder tracked; actual SSH keys are gitignored
+    │   └── .gitkeep                        # Preserves keys/ folder in Git; actual keys are gitignored
     ├── group_vars/
-    │   ├── all.yml                         # Shared baseline vars (lab_env, common_packages, fallback role)
+    │   ├── all.yml                         # Shared env, common_packages, & DB connection vars
     │   ├── web.yml                         # Web tier overrides (server_role, motd_border_char)
     │   ├── edge.yml                        # Edge tier overrides (server_role)
     │   └── db/
-    │       ├── vars.yml                    # Readable DB vars referencing vaulted secrets
+    │       ├── vars.yml                    # Readable DB vars referencing vaulted password
     │       └── vault.yml                   # AES-256 encrypted secrets (safe to commit)
     ├── host_vars/
     │   └── ubuntu2.yml                     # Host-specific override (web-canary)
-    ├── templates/
-    │   └── motd.j2                         # Standalone Jinja2 template used in 02-fleet-config.yml
     ├── playbooks/
-    │   ├── 01-baseline.yml                 # Step 5: Cross-OS package installs & /etc/lab-role
-    │   └── 02-fleet-config.yml             # Step 6: Loops, Jinja2 MOTD template, & handlers
+    │   ├── 01-baseline.yml                 # Phase 1 standalone cross-OS baseline playbook
+    │   └── 02-fleet-config.yml             # Phase 1 standalone Jinja2 template & handler playbook
     └── roles/
-        └── common/                         # Step 7: Refactored production role
-            ├── defaults/main.yml           # Lowest-precedence safe defaults (motd_border_char, ops_base_dir)
-            ├── handlers/main.yml           # Config reload handler writing to /opt/ops/logs/reload.log
-            ├── tasks/main.yml              # OS cache updates, package installs, dirs, & MOTD rendering
-            └── templates/motd.j2           # Role-scoped Jinja2 template
+        ├── common/                         # Baseline packages, /etc/hosts, /opt/ops dirs, & /etc/motd
+        ├── mariadb/                        # Persistent DB init, 10.10.20.21 binding, daemon, & DB user
+        ├── backend/                        # Python venv, .env secrets (0600), & Gunicorn on :8000
+        └── nginx/                          # Static frontend deploy & Round-Robin reverse proxy on :80
 ```
 
 ---
 
 ## Prerequisites
 
-Verify your Debian Linux control node has the required tools installed:
+Verify your Debian Linux control node has Containerlab, Docker, and Ansible installed:
 
 ```bash
 containerlab version
@@ -94,336 +137,227 @@ docker --version
 ansible --version
 ```
 
-### Optional: Install Ansible & VS Code Extensions on Debian
+### Optional: Fresh Control Node Setup
 
 ```bash
-# Install Ansible cleanly via pipx (avoids system Python conflicts)
+# Install Ansible cleanly via pipx
 sudo apt update && sudo apt install -y pipx python3-venv sshpass
 pipx ensurepath
 exec $SHELL -l
 pipx install --include-deps ansible
 
-# Install official Red Hat Ansible extension for VS Code YAML support
+# Install Red Hat Ansible extension for VS Code
 code --install-extension redhat.ansible
-
-# Check KVM availability (only required for Phase 2 FreeBSD vrnetlab VMs)
-ls -l /dev/kvm 2>/dev/null || echo "kvm: NOT AVAILABLE"
 ```
 
 ---
 
 ## Quickstart: Bootstrap From Scratch
 
-Because private SSH keys and Containerlab runtime artifacts are excluded from Git, follow these four steps after cloning the repository on any Linux machine.
+Follow these steps after cloning the repository on any Linux machine.
 
-### 1. Clone the Repository & Generate a Dedicated Lab SSH Key
+### 1. Clone Repo & Generate Lab SSH Keys
 
 ```bash
 git clone [https://github.com/tusuii/ansible-practice.git](https://github.com/tusuii/ansible-practice.git)
 cd ansible-practice
+mkdir -p data/mariadb
 
-# Generate a passphrase-free ed25519 key dedicated to this local lab
+# Generate a passphrase-free ed25519 key dedicated to this lab
 ssh-keygen -t ed25519 -f ansible/keys/clab_id_ed25519 -N "" -C "ansible-clab"
 ```
 
-*What the flags do:*
-* `-t ed25519`: Uses modern, fast, compact elliptic-curve cryptography.
-* `-f ansible/keys/clab_id_ed25519`: Writes the private and `.pub` key inside the gitignored `ansible/keys/` directory so `~/.ssh` remains untouched.
-* `-N ""`: Sets an empty passphrase for non-interactive lab automation.
-* `-C "ansible-clab"`: Adds an identifying comment inside the public key.
+### 2. Build the Three Custom Container Images
 
-### 2. Build the Three Ansible-Ready Container Images
-
-Standard base container images (`ubuntu`, `alpine`, `rockylinux`) omit `openssh-server`, `python3`, and `sudo`. Each Dockerfile installs those dependencies, generates SSH host keys (`ssh-keygen -A`), creates the `ansible` user, unlocks the account in `/etc/shadow` (`*`) for key-only login, grants passwordless `sudo` via `/etc/sudoers.d/ansible`, and copies `ansible/keys/clab_id_ed25519.pub` into `/home/ansible/.ssh/authorized_keys`.
-
-Run from the repository root (`ansible` at the end sets the Docker build context so `COPY keys/clab_id_ed25519.pub` works):
+Run from the repository root (`ansible` at the end sets the Docker build context so `COPY keys/clab_id_ed25519.pub` succeeds):
 
 ```bash
 docker build -f ansible/images/Dockerfile.ubuntu -t clab-ansible-ubuntu:24.04 ansible
 docker build -f ansible/images/Dockerfile.alpine -t clab-ansible-alpine:3.21 ansible
 docker build -f ansible/images/Dockerfile.rocky  -t clab-ansible-rocky:9      ansible
 
-# Verify all three images exist locally
+# Confirm all three images exist locally
 docker images "clab-ansible-*"
 ```
 
-### 3. Deploy the Containerlab Topology
+### 3. Create the Two Data-Plane Linux Bridges
 
-Deploy via the **Containerlab VS Code Extension** (Activity Bar → Containerlab → Local Labs → `ansible-lab.clab.yml` → **Deploy**) or via CLI:
+Containerlab's `kind: bridge` nodes attach container veth pairs to Linux bridges in your host network namespace:
+
+```bash
+sudo ip link add name br-public type bridge 2>/dev/null || true
+sudo ip link set br-public up
+
+sudo ip link add name br-db type bridge 2>/dev/null || true
+sudo ip link set br-db up
+
+ip -br link show type bridge
+```
+
+### 4. Deploy the Containerlab Topology
 
 ```bash
 sudo containerlab deploy -t ansible-lab.clab.yml
-
-# Inspect running containers and verify static IPv4 assignments
 sudo containerlab inspect -t ansible-lab.clab.yml
 ```
 
-Verify key-based SSH and passwordless `sudo` across all 4 containers before running Ansible:
+*(Note: `rocky1` displays `N/A` under `IPv4/6 Address` because `network-mode: none` detaches it from `172.30.30.0/24`.)*
 
-```bash
-for ip in 172.30.30.11 172.30.30.12 172.30.30.21 172.30.30.31; do
-  echo -n "$ip -> "
-  ssh -i ansible/keys/clab_id_ed25519 \
-      -o StrictHostKeyChecking=no \
-      -o UserKnownHostsFile=/dev/null \
-      -o LogLevel=ERROR \
-      ansible@"$ip" \
-      'echo "$(hostname) | user=$(whoami) | sudo=$(sudo whoami)"'
-done
-```
-
-Expected output:
-
-```text
-172.30.30.11 -> ubuntu1 | user=ansible | sudo=root
-172.30.30.12 -> ubuntu2 | user=ansible | sudo=root
-172.30.30.21 -> rocky1 | user=ansible | sudo=root
-172.30.30.31 -> alpine1 | user=ansible | sudo=root
-```
-
-### 4. Run the Master Playbook (`site.yml`)
+### 5. Run the Master Playbook (`site.yml`)
 
 Move into `ansible/` so Ansible automatically loads `ansible/ansible.cfg`:
 
 ```bash
 cd ansible
-
-# Confirm local ansible.cfg is active
-ansible --version | head -n 2
-
-# Preview changes without modifying any containers (enter Vault password when prompted)
-ansible-playbook site.yml --check --diff --ask-vault-pass
-
-# Apply full configuration across Ubuntu, Rocky, and Alpine
 ansible-playbook site.yml --diff --ask-vault-pass
 ```
 
----
-
-## What Was Built & Practiced (Step-by-Step)
-
-### Stage 1: Ansible Configuration & First Contact (`ansible.cfg`, `inventory.yml`)
-
-Key production settings configured in `ansible/ansible.cfg`:
-* `inventory = ./inventory.yml`: Uses our local static inventory automatically.
-* `remote_user = ansible` & `private_key_file = ./keys/clab_id_ed25519`: Default SSH credentials.
-* `become = False` (under `[privilege_escalation]`): Enforces least privilege—tasks only elevate to `root` when a play explicitly sets `become: true` or the CLI passes `-b`.
-* `pipelining = True`: Streams module code over a single SSH session instead of transferring temporary files per task, cutting SSH overhead roughly in half.
-* `ssh_args = -o ControlMaster=auto -o ControlPersist=60s -o UserKnownHostsFile=/dev/null`: Reuses persistent SSH connections for 60 seconds and prevents rebuilt lab containers from polluting `~/.ssh/known_hosts`.
-* `interpreter_python = auto_silent`: Silently detects Python 3.12 on Ubuntu/Alpine and Python 3.9 on Rocky Linux.
-* `result_format = yaml` & `nocows = 1`: Outputs clean YAML diffs and disables Ansible's `cowsay` ASCII banners.
-
-Verification commands:
-
-```bash
-# Visualize inventory group/host hierarchy
-ansible-inventory --graph
-
-# Test SSH + remote Python execution across all 4 nodes (not ICMP ping)
-ansible all -m ansible.builtin.ping
-
-# Gather live OS distribution facts across all 3 OS families
-ansible all -m ansible.builtin.setup -a "filter=ansible_distribution*"
-
-# Target multiple groups with privilege escalation (-b)
-ansible web:edge -b -m ansible.builtin.command -a "whoami"
-```
+Once `PLAY RECAP` finishes with `failed=0`, open **`http://localhost`** in your browser.
 
 ---
 
-### Stage 2: Cross-Distro Baseline & Variable Precedence (`playbooks/01-baseline.yml`)
+## Phase 1: Multi-OS Ansible Foundations
 
-Built a single playbook managing all three Linux distributions using:
-* **OS Conditionals (`when:`):** Refreshes APT cache on `Debian` hosts (`ansible.builtin.apt`) and APK cache on `Alpine` hosts (`community.general.apk`) using modern `ansible_facts['os_family']` syntax.
-* **OS-Agnostic Package Module (`ansible.builtin.package`):** Installs `git`, `jq`, and `tree` from `group_vars/all.yml` by automatically delegating to `apt`, `dnf`, or `apk`.
-* **Variable Precedence Chain:** Verified that `/etc/lab-role` resolves variables in strict order of specificity:
-  `roles/common/defaults/main.yml` < `group_vars/all.yml` < `group_vars/<group>.yml` < `host_vars/<host>.yml`
+Before building the microservices stack, the repository established core Ansible engineering patterns across `Debian`, `RedHat`, and `Alpine`:
 
-```bash
-# Run baseline playbook
-ansible-playbook playbooks/01-baseline.yml
-
-# Verify variable precedence across all hosts
-ansible all -m ansible.builtin.command -a "cat /etc/lab-role"
-```
+* **Hardened `ansible.cfg`:** Enabled `pipelining = True`, SSH multiplexing (`ControlMaster=auto`, `ControlPersist=60s`), `become = False` by default (least privilege), `result_format = yaml`, and `nocows = 1`.
+* **Variable Precedence Chain:** Verified precedence order across `/etc/lab-role` and `/etc/motd`:
+  `roles/common/defaults/main.yml` → `group_vars/all.yml` → `group_vars/<group>.yml` → `host_vars/<host>.yml`
+* **Cross-OS Package & Cache Handling:** Used `ansible_facts['os_family']` conditionals for `apt` and `apk` cache updates alongside `ansible.builtin.package` (`when: inventory_hostname != 'rocky1'`).
+* **Ansible Vault (`group_vars/db/`):** Separated readable variables (`group_vars/db/vars.yml`) from AES-256 encrypted secrets (`group_vars/db/vault.yml`) using `no_log: true` on sensitive tasks.
 
 ---
 
-### Stage 3: Loops, Jinja2 Templates, and Handlers (`playbooks/02-fleet-config.yml`)
+## Level 1: Load-Balanced Microservices Stack
 
-* **Loops (`loop:`):** Created `/opt/ops`, `/opt/ops/config`, and `/opt/ops/logs` with distinct permissions in a single `ansible.builtin.file` task.
-* **Jinja2 Template (`templates/motd.j2`):** Rendered a dynamic `/etc/motd` banner using:
-  * Filters: `{{ lab_env | upper }}`
-  * Conditionals: `{% if inventory_hostname == 'ubuntu2' %}` canary warning
-  * Cross-host peer discovery: `{% for host in groups['all'] %}` reading `hostvars[host]`
-* **Handlers (`notify:` + `handlers:`):** Triggered `Record config reload` (logging timestamps to `/opt/ops/logs/reload.log`) **only** when `/etc/motd` actually changed.
+### Application Components
 
-```bash
-# Apply and inspect exact line-by-line file diffs
-ansible-playbook playbooks/02-fleet-config.yml --diff
+1. **Database Tier — `roles/mariadb` on `rocky1` (`10.10.20.21:3306`)**
+   * Initializes `/var/lib/mysql` (backed by host `./data/mariadb`) via `mariadb-install-db` if empty.
+   * Renders `/etc/my.cnf.d/lab-server.cnf` binding MariaDB strictly to `10.10.20.21:3306` with `utf8mb4`.
+   * Starts `mariadbd-safe` in the background, creates database `taskdb`, and creates `taskuser` restricted to `10.10.20.%`.
 
-# Re-run to verify idempotency (changed=0, handler stays silent)
-ansible-playbook playbooks/02-fleet-config.yml
+2. **Backend Tier — `roles/backend` on `ubuntu1` & `ubuntu2` (`:8000`)**
+   * Deploys `app/backend/app.py` and `requirements.txt` to `/opt/task-backend`.
+   * Creates an isolated Python virtual environment (`/opt/task-backend/venv`) with `Flask`, `gunicorn`, and `PyMySQL`.
+   * Writes database credentials into `/opt/task-backend/.env` with `0600` permissions (`no_log: true`).
+   * Runs 2 Gunicorn workers bound to `0.0.0.0:8000`, automatically creating the `tasks` table on first request and returning `"served_by": "<hostname>"` on every JSON response.
 
-# Inspect rendered MOTD and handler log
-ansible ubuntu2 -m ansible.builtin.command -a "cat /etc/motd"
-ansible all -m ansible.builtin.command -a "cat /opt/ops/logs/reload.log"
-```
+3. **Edge Tier — `roles/nginx` on `alpine1` (`:80`)**
+   * Deploys static files (`index.html`, `style.css`, `app.js`) to `/var/www/task-frontend`.
+   * Renders `/etc/nginx/http.d/default.conf` using a Jinja2 loop over `groups['web']` (`ubuntu1:8000`, `ubuntu2:8000`) with default Round-Robin load balancing on `/api/`.
+   * Validates config via `nginx -t` and reloads cleanly via handler.
 
----
+### REST API Endpoints
 
-### Stage 4: Production Role Refactoring (`roles/common` & `site.yml`)
-
-Refactored standalone playbooks into a reusable role scaffolded via `ansible-galaxy`:
-
-```bash
-ansible-galaxy role init roles/common
-```
-
-* Moved tasks, templates, and handlers into `roles/common/{tasks,templates,handlers}/main.yml`.
-* Added `motd_border_char: "="` and `ops_base_dir: /opt/ops` in `roles/common/defaults/main.yml`.
-* Overrode `motd_border_char: "#"` in `group_vars/web.yml` so only `ubuntu1` and `ubuntu2` render `#` borders while `rocky1` and `alpine1` inherit `=`.
-* Added `changed_when: false` to Alpine's `apk` cache update task to ensure true zero-change idempotency (`changed=0` across all 4 nodes).
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/api/health` | Verifies backend and MariaDB connectivity; returns `served_by` hostname |
+| `GET` | `/api/tasks?user=<name>` | Lists all tasks or filters by active username |
+| `POST` | `/api/tasks` | Creates a new task (`username`, `title`) |
+| `PUT` | `/api/tasks/<id>` | Updates task `title` or toggles `status` (`pending` / `done`) |
+| `DELETE` | `/api/tasks/<id>` | Deletes a task by ID |
 
 ---
 
-### Stage 5: Secrets Management with Ansible Vault & Tags (`site.yml`)
+## Verification Suite (Isolation, Load Balancing & Persistence)
 
-Implemented the production `group_vars/<group>/{vars.yml,vault.yml}` directory pattern:
+### 1. Prove Bastion SSH & Layer-3 Network Isolation
 
-```bash
-# Convert flat db.yml into a group_vars/db/ directory
-mkdir -p group_vars/db
-mv group_vars/db.yml group_vars/db/vars.yml
-
-# Encrypt vault.yml in-place with AES-256
-ansible-vault encrypt group_vars/db/vault.yml
-```
-
-* `group_vars/db/vars.yml` stays human-readable and references `db_password: "{{ vault_db_password }}"`.
-* `group_vars/db/vault.yml` stores the actual secret encrypted (`$ANSIBLE_VAULT;1.1;AES256`).
-* `site.yml` writes `/opt/ops/config/db.env` on `rocky1` with strict `0600` permissions and `no_log: true` so secrets never leak to stdout or logs.
-* Tags (`baseline`, `secrets`) allow targeted execution:
+Run from `ansible/`:
 
 ```bash
-# Run ONLY the secrets play
-ansible-playbook site.yml --tags secrets --ask-vault-pass
+# 1. Confirm Ansible reaches all 4 nodes (including rocky1 via ubuntu1 ProxyCommand)
+ansible all -m ansible.builtin.ping --ask-vault-pass
 
-# Run ONLY baseline on web nodes (succeeds WITHOUT vault password because db is excluded)
-ansible-playbook site.yml --tags baseline --limit web
+# 2. Prove rocky1 (10.10.20.21) is unreachable from the Debian host (expect 100% packet loss)
+ping -c 2 -W 1 10.10.20.21 || echo "PASS: rocky1 unreachable from Debian host"
 
-# Verify locked-down permissions and decrypted content on rocky1
-ansible db -m ansible.builtin.command -a "ls -l /opt/ops/config/db.env" --ask-vault-pass
-ansible db -m ansible.builtin.command -a "cat /opt/ops/config/db.env" --ask-vault-pass
+# 3. Prove rocky1 is unreachable from alpine1, but reachable from ubuntu1 & ubuntu2
+ansible edge -m ansible.builtin.shell -a "ping -c 2 -W 1 10.10.20.21 || echo 'PASS: rocky1 unreachable from alpine1'"
+ansible web -m ansible.builtin.shell -a "ping -c 2 -W 1 10.10.20.21"
 ```
+
+### 2. Verify Round-Robin Load Balancing
+
+```bash
+for i in 1 2 3 4 5 6; do
+  curl -s http://localhost/api/health
+  echo ""
+done
+```
+
+### 3. Verify Web UI CRUD & Host Volume Persistence
+
+1. Open **`http://localhost`** in a browser.
+2. Create tasks under multiple usernames (e.g., `subodh`, `sneha`), toggle **Done**, **Edit** titles, **Delete** tasks, and click **Refresh (Test LB)** to watch the footer badge alternate between **`ubuntu1`** and **`ubuntu2`**.
+3. Confirm MariaDB table files exist on your Debian host volume:
+   ```bash
+   ls -la /home/subodh/Documents/subodh/programming/network-lab/data/mariadb/taskdb
+   ```
 
 ---
 
 ## Command Reference & Explanations
 
-### Containerlab & Docker Commands
-
-| Command | What It Does |
-| :--- | :--- |
-| `docker build -f <Dockerfile> -t <tag> ansible` | Builds a local container image using `ansible/` as the build context so `COPY keys/...` can embed the SSH public key. |
-| `docker images "clab-ansible-*"` | Lists only the custom lab images built for this project. |
-| `sudo containerlab deploy -t ansible-lab.clab.yml` | Creates the `mgmt-ansible-lab` Docker network (`172.30.30.0/24`) and starts all 4 containers with static IPs. |
-| `sudo containerlab inspect -t ansible-lab.clab.yml` | Displays running lab container names, kinds, images, states, and management IPs. |
-| `sudo containerlab destroy -t ansible-lab.clab.yml --cleanup` | Stops and removes all containers, the management bridge, and generated `clab-ansible-lab/` runtime artifacts. |
-
-### Ansible CLI Flags & Modules
-
 | Command / Flag | What It Does |
 | :--- | :--- |
-| `ansible --version` | Shows Ansible Core version and confirms which `ansible.cfg` file is loaded. |
-| `ansible-inventory --graph` | Prints a visual tree of all groups and hosts parsed from `inventory.yml`. |
-| `ansible all -m ansible.builtin.ping` | Verifies SSH connectivity and Python interpreter availability on every managed host. |
-| `ansible all -m ansible.builtin.setup -a "filter=..."` | Collects and filters live system facts (OS, kernel, IPs, CPU, memory) from remote hosts. |
-| `ansible-playbook site.yml --check` | **Dry-run mode:** simulates tasks and predicts changes without modifying targets (skips `shell`/`command` handlers). |
-| `ansible-playbook site.yml --diff` | **Applies changes** and displays unified before/after diffs for file and template updates. |
-| `ansible-playbook site.yml --check --diff` | Safest production preview: shows exact file diffs **without** applying any changes. |
-| `--tags <tag>` | Runs only tasks/roles marked with the specified tag (e.g., `--tags secrets` or `--tags baseline`). |
-| `--limit <host_or_group>` | Restricts execution to a subset of inventory (e.g., `--limit web` or `--limit ubuntu2`). |
-| `-b` / `--become` | Escalates privileges on remote hosts (via `sudo` as configured in `ansible.cfg`). |
-
-### Ansible Vault Commands
-
-| Command | What It Does |
-| :--- | :--- |
-| `ansible-vault encrypt <file>` | Encrypts an existing plaintext YAML file in-place using AES-256. |
-| `ansible-vault view <file>` | Decrypts and displays a vaulted file in the terminal without modifying it on disk. |
-| `ansible-vault edit <file>` | Opens a vaulted file in `$EDITOR` and automatically re-encrypts it upon saving. |
-| `ansible-vault rekey <file>` | Rotates the Vault password on an encrypted file. |
-| `--ask-vault-pass` | Prompts interactively for the Vault password during playbook or ad-hoc execution. |
+| `sudo containerlab deploy -t ansible-lab.clab.yml` | Creates `mgmt-ansible-lab`, wires veth pairs to `br-public` and `br-db`, mounts `./data/mariadb`, and boots all 4 containers. |
+| `sudo containerlab inspect -t ansible-lab.clab.yml` | Displays running container names, images, states, and management IPs. |
+| `sudo containerlab destroy -t ansible-lab.clab.yml --cleanup` | Stops and removes all lab containers and runtime artifacts while preserving `./data/mariadb`. |
+| `ansible-playbook site.yml --diff --ask-vault-pass` | Runs all 4 tiers (`baseline`, `db`, `backend`, `nginx`) and prints unified file/template diffs. |
+| `ansible-playbook site.yml --tags backend --ask-vault-pass` | Runs only the Flask/Gunicorn deployment role on `ubuntu1` and `ubuntu2`. |
+| `ansible-playbook site.yml --check --diff --ask-vault-pass` | Dry-run preview showing predicted changes without modifying containers. |
+| `ansible-vault view group_vars/db/vault.yml` | Decrypts and prints vaulted secrets to stdout without writing plaintext to disk. |
 
 ---
 
 ## Real-World Gotchas & Troubleshooting
 
 1. **Docker Subnet Pool Overlap (`172.20.20.0/24`):**
-   * *Symptom:* `Failed to apply lab: Pool overlaps with other one on this address space.`
-   * *Cause:* Containerlab's default `clab` bridge (`172.20.20.0/24`) overlapped an existing Docker network (`172.20.0.0/16`).
-   * *Fix:* Defined an explicit top-level `mgmt:` block in `ansible-lab.clab.yml` using `172.30.30.0/24`.
-2. **Unexpected ASCII Cows (`cowsay`):**
-   * *Symptom:* Every play and task banner printed inside an ASCII cow.
-   * *Cause:* Ansible automatically invokes `cowsay` if the binary is installed on the control node.
-   * *Fix:* Added `nocows = 1` under `[defaults]` in `ansible/ansible.cfg`.
-3. **Ubuntu `--check` Mode Failed (`python3-apt must be installed`):**
-   * *Symptom:* Dry-run failed on Ubuntu `apt` tasks before the first live run.
-   * *Cause:* Minimal `ubuntu:24.04` images lack `python3-apt`, which Ansible's `apt` module requires for check mode (normal runs auto-install it).
-   * *Fix:* Running the baseline playbook normally once installs `python3-apt`, after which `--check --diff` works cleanly.
-4. **Alpine `apk` Cache Missing & False `changed=1`:**
-   * *Symptom:* `WARNING: opening from cache ... No such file or directory` on first run, followed by `changed=1` on every subsequent run.
-   * *Cause:* `Dockerfile.alpine` used `apk add --no-cache`, leaving no package index. Additionally, `community.general.apk` with `update_cache: true` always reports `changed`.
-   * *Fix:* Added a dedicated `community.general.apk` task with `update_cache: true` and `changed_when: false`.
-5. **Ad-Hoc Commands Failing on Vaulted Group (`no vault secrets found`):**
-   * *Symptom:* `ansible db -m command -a "..."` failed even though the command didn't reference any secret variable.
-   * *Cause:* Ansible automatically parses all files inside `group_vars/db/` whenever a host in `db` is targeted.
-   * *Fix:* Pass `--ask-vault-pass` when targeting `db` (or configure a gitignored `vault_password_file` in `ansible.cfg`).
-6. **`--diff` vs `--check --diff`:**
-   * Remember that `--diff` alone **applies** changes; always pair it with `--check` when you only want a preview.
+   * *Fix:* Defined a dedicated `172.30.30.0/24` subnet under `mgmt:` in `ansible-lab.clab.yml`.
+2. **Duplicate Host Bridge Endpoint Names in Containerlab:**
+   * *Symptom:* `Root network namespace endpoint "port1" defined by multiple nodes [br-db, br-public].`
+   * *Fix:* Used unique host-side interface names per bridge (`br-public:pub-p1..3` and `br-db:db-p1..3`).
+3. **Editing Bind-Mounted `/etc/hosts` Inside Containers (`EBUSY`):**
+   * *Symptom:* `Device or resource busy` during Ansible's atomic temp-file rename onto `/etc/hosts`.
+   * *Fix:* Added `unsafe_writes: true` to `ansible.builtin.blockinfile` so `/etc/hosts` updates in place.
+4. **Air-Gapped `rocky1` Package Queries (`network-mode: none`):**
+   * *Symptom:* `dnf` failed trying to resolve `mirrors.rockylinux.org`.
+   * *Fix:* Baked `mariadb-server`, `python3-PyMySQL`, `git`, `jq`, and `tree` into `Dockerfile.rocky` and added `when: inventory_hostname != 'rocky1'` to the common package task.
+5. **Alpine Mirror Stalls & Stale APK Locks:**
+   * *Fix:* Configured `https://mirrors.edge.kernel.org/alpine/v3.21/...` in `roles/common` before running `apk` cache updates. If an interrupted run leaves a lock behind, clear it with `ansible edge -b -m shell -a "pkill -9 apk || true; rm -f /lib/apk/db/lock"`.
+6. **Slow PyPI Downloads Hitting Default 15s `pip` Timeout:**
+   * *Fix:* Configured `extra_args: "--timeout 120 --retries 5"` with task-level retries on `ansible.builtin.pip`.
+7. **Nginx `worker_processes auto` Round-Robin Behavior:**
+   * *Observation:* Fresh `curl` connections initially hit `ubuntu1` several times before rotating to `ubuntu2`.
+   * *Explanation:* Alpine's default `worker_processes auto;` spawns one worker per host CPU thread, and each worker tracks its own independent round-robin pointer starting at `ubuntu1`. Browser HTTP/1.1 keep-alive connections (or `worker_processes 1;`) alternate strictly on every refresh.
 
 ---
 
 ## Git Hygiene & Security Policy
 
-### What Is Ignored vs. Tracked
-
 * **Excluded via `.gitignore`:**
-  * Private and public lab SSH keys (`ansible/keys/*`)
-  * Any Vault password files (`*vault_pass*`, `.vault_pass*`)
-  * Containerlab runtime state and backups (`clab-*/`, `*.clab.yml.bak`)
-  * Ansible retry and cache files (`*.retry`, `.ansible/`, `__pycache__/`)
-* **Tracked Intentionally:**
-  * `ansible/keys/.gitkeep`: Git only tracks files, never empty directories. Keeping this empty placeholder (via `!ansible/keys/.gitkeep` in `.gitignore`) preserves the `ansible/keys/` folder structure on fresh clones without tracking keys.
-  * `ansible/group_vars/db/vault.yml`: Encrypted with AES-256 (`$ANSIBLE_VAULT;1.1;AES256`), safe to version-control.
-
-### Pre-Commit Security Check
-
-Run before committing new changes:
-
-```bash
-git status -u
-head -n 1 ansible/group_vars/db/vault.yml   # Must start with: $ANSIBLE_VAULT;1.1;AES256
-```
+  * Lab SSH keys (`ansible/keys/*`, keeping `ansible/keys/.gitkeep`)
+  * Vault password files (`*vault_pass*`, `.vault_pass*`)
+  * Containerlab runtime state (`clab-*/`, `*.clab.yml.bak`)
+  * Persistent local database files (`data/`)
+* **Committed Safely:**
+  * `ansible/group_vars/db/vault.yml` is AES-256 encrypted (`$ANSIBLE_VAULT;1.1;AES256`) and safe to track in Git.
 
 ---
 
 ## Teardown & Cleanup
-
-When finished practicing for the day, stop and remove the lab containers cleanly:
 
 ```bash
 cd /home/subodh/Documents/subodh/programming/network-lab
 sudo containerlab destroy -t ansible-lab.clab.yml --cleanup
 ```
 
-To rebuild everything fresh later, simply re-run `sudo containerlab deploy -t ansible-lab.clab.yml` and `cd ansible && ansible-playbook site.yml --ask-vault-pass`.
-
 ---
 
-## Planned Next Steps
+## Roadmap (Level 2 & Observability)
 
-* **Containerlab Data-Plane Networking:** Add point-to-point `links:` between `ubuntu1`, `ubuntu2`, `rocky1`, and `alpine1` and automate interface addressing, routing, and reachability verification with Ansible.
-* **Web Application Role (`roles/web`):** Deploy and template Nginx virtual hosts on `web` nodes with rolling updates (`serial: 1`) and `ansible-lint`.
-* **Phase 2 — FreeBSD Node (`kind: freebsd`):** Enable host KVM virtualization (`/dev/kvm`), build the `vrnetlab` FreeBSD image, and extend `roles/common` to support FreeBSD's `pkg` manager alongside `apt`, `dnf`, and `apk`.
+* **Level 2A — Lightweight Native Multi-OS Extension (No KVM/VM Overhead):** Expand the inventory and `roles/common` to support a 4th native container OS family (such as **Void Linux** with `xbps` or **openSUSE Leap** with `zypper`) alongside `Debian`, `RedHat`, and `Alpine`.
+* **Level 2B — Observability Stack:** Deploy metrics collection and dashboards across the fleet (Prometheus/Node Exporter + Nginx/MariaDB/Flask health & latency scraping + Grafana).
+* **Level 2C — Zero-Downtime Rolling Updates (`serial: 1`):** Health-gated backend rollouts across `ubuntu1` and `ubuntu2`.
