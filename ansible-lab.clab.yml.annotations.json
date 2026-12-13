@@ -9,29 +9,43 @@
     {
       "id": "ubuntu1",
       "position": {
-        "x": 120,
+        "x": 40,
         "y": 340
       }
     },
     {
       "id": "ubuntu2",
       "position": {
-        "x": 220,
+        "x": 200,
         "y": 340
       }
     },
     {
       "id": "rocky1",
       "position": {
-        "x": 320,
+        "x": 340,
         "y": 340
       }
     },
     {
       "id": "alpine1",
       "position": {
-        "x": 420,
+        "x": 480,
         "y": 340
+      }
+    },
+    {
+      "id": "br-db",
+      "position": {
+        "x": 380,
+        "y": 100
+      }
+    },
+    {
+      "id": "br-public",
+      "position": {
+        "x": 200,
+        "y": 100
       }
     }
   ],
