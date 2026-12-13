@@ -1,0 +1,30 @@
+---
+- name: Deploy directories, Jinja2 templates, and handlers
+  hosts: all
+  become: true
+
+  tasks:
+    - name: Create standard ops directory layout using a loop
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: ansible
+        group: ansible
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: /opt/ops,        mode: "0755" }
+        - { path: /opt/ops/config, mode: "0755" }
+        - { path: /opt/ops/logs,   mode: "0750" }
+
+    - name: Render dynamic login banner (/etc/motd) from Jinja2 template
+      ansible.builtin.template:
+        src: ../templates/motd.j2
+        dest: /etc/motd
+        mode: "0644"
+      notify: Record config reload
+
+  handlers:
+    - name: Record config reload
+      ansible.builtin.shell: |
+        echo "$(date -u +%FT%TZ) | motd reloaded on {{ inventory_hostname }} ({{ server_role }})" >> /opt/ops/logs/reload.log
+      changed_when: true

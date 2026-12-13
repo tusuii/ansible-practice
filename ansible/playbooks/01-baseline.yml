@@ -1,0 +1,31 @@
+---
+- name: Configure multi-OS baseline across all nodes
+  hosts: all
+  become: true
+
+  tasks:
+    - name: Update APT package cache on Debian-based hosts
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      when: ansible_facts['os_family'] == 'Debian'
+
+    - name: Update APK package cache on Alpine hosts
+      community.general.apk:
+        update_cache: true
+      when: ansible_facts['os_family'] == 'Alpine'
+
+    - name: Install common CLI tools across Ubuntu, Rocky, and Alpine
+      ansible.builtin.package:
+        name: "{{ common_packages }}"
+        state: present
+
+    - name: Write host role metadata file
+      ansible.builtin.copy:
+        dest: /etc/lab-role
+        mode: "0644"
+        content: |
+          host={{ inventory_hostname }}
+          env={{ lab_env }}
+          role={{ server_role }}
+          os={{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }}

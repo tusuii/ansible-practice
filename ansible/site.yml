@@ -1,0 +1,23 @@
+---
+- name: Apply baseline configuration to all lab nodes
+  hosts: all
+  become: true
+  roles:
+    - role: common
+      tags: [baseline]
+
+- name: Deploy database secrets
+  hosts: db
+  become: true
+  tasks:
+    - name: Write database credentials file
+      ansible.builtin.copy:
+        dest: /opt/ops/config/db.env
+        owner: ansible
+        group: ansible
+        mode: "0600"
+        content: |
+          DB_USER={{ db_user }}
+          DB_PASSWORD={{ db_password }}
+      no_log: true
+      tags: [secrets]

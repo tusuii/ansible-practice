@@ -1,0 +1,6 @@
+lab_env: production-sim
+server_role: generic-node
+common_packages:
+  - git
+  - jq
+  - tree

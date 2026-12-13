@@ -1,0 +1,2 @@
+server_role: web-server
+motd_border_char: "#"

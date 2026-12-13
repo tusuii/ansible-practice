@@ -1,0 +1,27 @@
+# SSH keys (never commit private keys)
+ansible/keys/*
+!ansible/keys/.gitkeep
+*.pem
+*.key
+*_id_ed25519
+*_id_rsa
+ansible/keys/*
+!ansible/keys/.gitkeep
+# Ansible Vault password files (encrypted vault.yml files ARE safe to commit)
+*vault_pass*
+.vault_pass*
+vault-password*
+
+# Containerlab generated runtime artifacts & backups
+clab-*/
+.*.clab.yml.bak
+*.clab.yml.bak
+
+# Ansible & Python runtime files
+*.retry
+.ansible/
+__pycache__/
+*.pyc
+
+# Editor / OS clutter
+.DS_Store

@@ -1,0 +1,7 @@
+#SPDX-License-Identifier: MIT-0
+---
+# handlers file for roles/common
+- name: Record config reload
+  ansible.builtin.shell: |
+    echo "$(date -u +%FT%TZ) | role=common motd reloaded on {{ inventory_hostname }} ({{ server_role }})" >> {{ ops_base_dir }}/logs/reload.log
+  changed_when: true

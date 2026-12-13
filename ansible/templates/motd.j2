@@ -1,0 +1,15 @@
+====================================================
+  {{ lab_env | upper }} :: {{ inventory_hostname }}
+====================================================
+  Role : {{ server_role }}
+  OS   : {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }}
+  IP   : {{ ansible_host }}
+{% if inventory_hostname == 'ubuntu2' %}
+  NOTE : CANARY NODE - Deployments land here first!
+{% endif %}
+
+  Known Fleet Peers:
+{% for host in groups['all'] %}
+  - {{ host }} ({{ hostvars[host]['ansible_host'] }}) [{{ hostvars[host]['server_role'] }}]
+{% endfor %}
+====================================================

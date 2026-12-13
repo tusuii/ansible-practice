@@ -1,0 +1,24 @@
+FROM rockylinux:9
+
+RUN dnf -y install \
+        openssh-server \
+        python3 \
+        sudo \
+        iproute \
+        iputils \
+    && dnf clean all \
+    && ssh-keygen -A \
+    && useradd -m -s /bin/bash ansible \
+    && usermod -p '*' ansible \
+    && echo "ansible ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/ansible \
+    && chmod 0440 /etc/sudoers.d/ansible \
+    && printf "PermitRootLogin no\nPasswordAuthentication no\nPubkeyAuthentication yes\n" > /etc/ssh/sshd_config.d/01-ansible.conf
+
+COPY keys/clab_id_ed25519.pub /home/ansible/.ssh/authorized_keys
+
+RUN chown -R ansible:ansible /home/ansible/.ssh \
+    && chmod 700 /home/ansible/.ssh \
+    && chmod 600 /home/ansible/.ssh/authorized_keys
+
+EXPOSE 22
+CMD ["/usr/sbin/sshd", "-D", "-e"]

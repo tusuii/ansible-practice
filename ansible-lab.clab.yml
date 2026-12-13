@@ -1,0 +1,27 @@
+name: ansible-lab
+
+mgmt:
+  network: mgmt-ansible-lab
+  ipv4-subnet: 172.30.30.0/24
+
+topology:
+  nodes:
+    ubuntu1:
+      kind: linux
+      image: clab-ansible-ubuntu:24.04
+      mgmt-ipv4: 172.30.30.11
+
+    ubuntu2:
+      kind: linux
+      image: clab-ansible-ubuntu:24.04
+      mgmt-ipv4: 172.30.30.12
+
+    rocky1:
+      kind: linux
+      image: clab-ansible-rocky:9
+      mgmt-ipv4: 172.30.30.21
+
+    alpine1:
+      kind: linux
+      image: clab-ansible-alpine:3.21
+      mgmt-ipv4: 172.30.30.31

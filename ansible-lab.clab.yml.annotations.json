@@ -1,0 +1,43 @@
+{
+  "freeTextAnnotations": [],
+  "freeShapeAnnotations": [],
+  "trafficRateAnnotations": [],
+  "scriptButtonAnnotations": [],
+  "groupStyleAnnotations": [],
+  "networkNodeAnnotations": [],
+  "nodeAnnotations": [
+    {
+      "id": "ubuntu1",
+      "position": {
+        "x": 120,
+        "y": 340
+      }
+    },
+    {
+      "id": "ubuntu2",
+      "position": {
+        "x": 220,
+        "y": 340
+      }
+    },
+    {
+      "id": "rocky1",
+      "position": {
+        "x": 320,
+        "y": 340
+      }
+    },
+    {
+      "id": "alpine1",
+      "position": {
+        "x": 420,
+        "y": 340
+      }
+    }
+  ],
+  "edgeAnnotations": [],
+  "aliasEndpointAnnotations": [],
+  "viewerSettings": {
+    "nodeStyle": "boxed"
+  }
+}

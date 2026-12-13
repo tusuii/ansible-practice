@@ -1,0 +1,19 @@
+name: quicktest
+mgmt:
+  network: clab-mgmt
+  ipv4-subnet: 172.30.30.0/24
+  ipv6-subnet: 3fff:172:30:30::/64
+topology:
+  nodes:
+    node1:
+      kind: linux
+      image: alpine:latest
+      exec:
+        - ip addr add 192.168.10.1/24 dev eth1
+    node2:
+      kind: linux
+      image: alpine:latest
+      exec:
+        - ip addr add 192.168.10.2/24 dev eth1
+  links:
+    - endpoints: ["node1:eth1", "node2:eth1"]

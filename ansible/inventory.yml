@@ -1,0 +1,18 @@
+all:
+  children:
+    web:
+      hosts:
+        ubuntu1:
+          ansible_host: 172.30.30.11
+        ubuntu2:
+          ansible_host: 172.30.30.12
+
+    db:
+      hosts:
+        rocky1:
+          ansible_host: 172.30.30.21
+
+    edge:
+      hosts:
+        alpine1:
+          ansible_host: 172.30.30.31

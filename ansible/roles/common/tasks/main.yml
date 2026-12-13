@@ -1,0 +1,38 @@
+#SPDX-License-Identifier: MIT-0
+---
+# tasks file for roles/common
+- name: Update APT package cache on Debian-based hosts
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+  when: ansible_facts['os_family'] == 'Debian'
+
+- name: Update APK package cache on Alpine hosts
+  community.general.apk:
+    update_cache: true
+  when: ansible_facts['os_family'] == 'Alpine'
+  changed_when: false
+
+- name: Ensure common CLI tools are installed
+  ansible.builtin.package:
+    name: "{{ common_packages }}"
+    state: present
+
+- name: Ensure ops directories exist
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: ansible
+    group: ansible
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ ops_base_dir }}",        mode: "0755" }
+    - { path: "{{ ops_base_dir }}/config", mode: "0755" }
+    - { path: "{{ ops_base_dir }}/logs",   mode: "0750" }
+
+- name: Render dynamic login banner (/etc/motd)
+  ansible.builtin.template:
+    src: motd.j2
+    dest: /etc/motd
+    mode: "0644"
+  notify: Record config reload
