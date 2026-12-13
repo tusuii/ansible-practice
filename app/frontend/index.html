@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Fleet Task Manager</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main class="container">
+    <header class="header">
+      <h1>Multi-User Task Manager</h1>
+      <p class="subtitle">Nginx Round-Robin &rarr; Stateless Flask Backends &rarr; Isolated MariaDB</p>
+    </header>
+
+    <section class="controls">
+      <div class="field-group">
+        <label for="usernameInput">Active User</label>
+        <input id="usernameInput" type="text" value="subodh" placeholder="Enter username" maxlength="64" />
+      </div>
+      <div class="field-group">
+        <label for="filterSelect">View Filter</label>
+        <select id="filterSelect">
+          <option value="all">All Users</option>
+          <option value="mine">Only Active User</option>
+        </select>
+      </div>
+      <button id="refreshBtn" type="button" class="btn secondary">Refresh (Test LB)</button>
+    </section>
+
+    <form id="taskForm" class="task-form">
+      <input id="taskTitleInput" type="text" placeholder="Add a new task..." maxlength="255" required />
+      <button type="submit" class="btn primary">Add Task</button>
+    </form>
+
+    <div id="errorBanner" class="error hidden"></div>
+
+    <ul id="taskList" class="task-list"></ul>
+  </main>
+
+  <footer class="footer">
+    <span>Served by backend container: <strong id="servedBy" class="badge">loading...</strong></span>
+    <span id="requestMeta" class="meta">Requests: 0</span>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

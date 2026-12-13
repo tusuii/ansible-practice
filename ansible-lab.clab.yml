@@ -6,22 +6,88 @@ mgmt:
 
 topology:
   nodes:
-    ubuntu1:
-      kind: linux
-      image: clab-ansible-ubuntu:24.04
-      mgmt-ipv4: 172.30.30.11
+    br-public:
+      kind: bridge
 
-    ubuntu2:
-      kind: linux
-      image: clab-ansible-ubuntu:24.04
-      mgmt-ipv4: 172.30.30.12
-
-    rocky1:
-      kind: linux
-      image: clab-ansible-rocky:9
-      mgmt-ipv4: 172.30.30.21
+    br-db:
+      kind: bridge
 
     alpine1:
       kind: linux
       image: clab-ansible-alpine:3.21
       mgmt-ipv4: 172.30.30.31
+      ports:
+        - "80:80"
+      exec:
+        - ip addr add 10.10.10.31/24 dev eth1
+        - ip link set eth1 up
+
+    ubuntu1:
+      kind: linux
+      image: clab-ansible-ubuntu:24.04
+      mgmt-ipv4: 172.30.30.11
+      exec:
+        - ip addr add 10.10.10.11/24 dev eth1
+        - ip link set eth1 up
+        - ip addr add 10.10.20.11/24 dev eth2
+        - ip link set eth2 up
+
+    ubuntu2:
+      kind: linux
+      image: clab-ansible-ubuntu:24.04
+      mgmt-ipv4: 172.30.30.12
+      exec:
+        - ip addr add 10.10.10.12/24 dev eth1
+        - ip link set eth1 up
+        - ip addr add 10.10.20.12/24 dev eth2
+        - ip link set eth2 up
+
+    rocky1:
+      kind: linux
+      image: clab-ansible-rocky:9
+      network-mode: none
+      binds:
+        - ./data/mariadb:/var/lib/mysql
+      exec:
+        - ip addr add 10.10.20.21/24 dev eth1
+        - ip link set eth1 up
+
+  links:
+    # Public tier: alpine1 <-> ubuntu1, ubuntu2 (10.10.10.0/24)
+    - endpoints: ["alpine1:eth1", "br-public:pub-p1"]
+    - endpoints: ["ubuntu1:eth1", "br-public:pub-p2"]
+    - endpoints: ["ubuntu2:eth1", "br-public:pub-p3"]
+
+    # Private DB tier: ubuntu1, ubuntu2 <-> rocky1 (10.10.20.0/24)
+    - endpoints: ["ubuntu1:eth2", "br-db:db-p1"]
+    - endpoints: ["ubuntu2:eth2", "br-db:db-p2"]
+    - endpoints: ["rocky1:eth1", "br-db:db-p3"]
+
+#----------------------------old code v1
+# name: ansible-lab
+
+# mgmt:
+#   network: mgmt-ansible-lab
+#   ipv4-subnet: 172.30.30.0/24
+
+# topology:
+#   nodes:
+#     ubuntu1:
+#       kind: linux
+#       image: clab-ansible-ubuntu:24.04
+#       mgmt-ipv4: 172.30.30.11
+
+#     ubuntu2:
+#       kind: linux
+#       image: clab-ansible-ubuntu:24.04
+#       mgmt-ipv4: 172.30.30.12
+
+#     rocky1:
+#       kind: linux
+#       image: clab-ansible-rocky:9
+#       mgmt-ipv4: 172.30.30.21
+
+#     alpine1:
+#       kind: linux
+#       image: clab-ansible-alpine:3.21
+#       mgmt-ipv4: 172.30.30.31

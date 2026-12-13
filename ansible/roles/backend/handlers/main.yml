@@ -1,0 +1,11 @@
+#SPDX-License-Identifier: MIT-0
+---
+# handlers file for roles/backend
+- name: Restart gunicorn
+  ansible.builtin.shell: |
+    if [ -f /opt/task-backend/gunicorn.pid ] && kill -0 "$(cat /opt/task-backend/gunicorn.pid)" 2>/dev/null; then
+      kill -TERM "$(cat /opt/task-backend/gunicorn.pid)"
+      sleep 1
+    fi
+    /opt/task-backend/start-backend.sh
+  changed_when: true

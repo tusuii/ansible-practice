@@ -25,3 +25,5 @@ __pycache__/
 
 # Editor / OS clutter
 .DS_Store
+# Persistent local database volume
+data/

@@ -1,0 +1,63 @@
+#SPDX-License-Identifier: MIT-0
+---
+# tasks file for roles/nginx
+- name: Install Nginx on Alpine Linux
+  community.general.apk:
+    name: nginx
+    state: present
+
+- name: Ensure Nginx runtime and frontend web directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - /run/nginx
+    - /var/www/task-frontend
+
+- name: Deploy static frontend files (HTML, CSS, JS)
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../app/frontend/{{ item }}"
+    dest: "/var/www/task-frontend/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - index.html
+    - style.css
+    - app.js
+
+- name: Render Nginx reverse-proxy and Round-Robin upstream config
+  ansible.builtin.template:
+    src: default.conf.j2
+    dest: /etc/nginx/http.d/default.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload nginx
+
+- name: Validate Nginx configuration syntax
+  ansible.builtin.command:
+    cmd: nginx -t
+  changed_when: false
+
+- name: Check if Nginx master process is running
+  ansible.builtin.command:
+    cmd: pgrep -x nginx
+  register: nginx_proc
+  changed_when: false
+  failed_when: false
+
+- name: Start Nginx daemon if not running
+  ansible.builtin.command:
+    cmd: nginx
+  when: nginx_proc.rc != 0
+  changed_when: true
+
+- name: Wait for Nginx to listen on port 80
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: 80
+    timeout: 15

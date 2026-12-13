@@ -1,0 +1,61 @@
+#SPDX-License-Identifier: MIT-0
+---
+# tasks file for roles/mariadb
+- name: Ensure MariaDB data and runtime directories have mysql ownership
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: mysql
+    group: mysql
+    mode: "0755"
+  loop:
+    - /var/lib/mysql
+    - /var/run/mysqld
+
+- name: Initialize MariaDB data directory on persistent volume if empty
+  ansible.builtin.command:
+    cmd: mariadb-install-db --user=mysql --datadir=/var/lib/mysql
+    creates: /var/lib/mysql/mysql
+
+- name: Deploy MariaDB network and charset configuration
+  ansible.builtin.template:
+    src: lab-server.cnf.j2
+    dest: /etc/my.cnf.d/lab-server.cnf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Check if mariadbd daemon is already running
+  ansible.builtin.command:
+    cmd: pgrep -x mariadbd
+  register: mariadbd_proc
+  changed_when: false
+  failed_when: false
+
+- name: Start MariaDB daemon in background (no systemd in container)
+  ansible.builtin.shell: |
+    nohup /usr/bin/mariadbd-safe --user=mysql --datadir=/var/lib/mysql >/var/log/mariadb-daemon.log 2>&1 &
+  when: mariadbd_proc.rc != 0
+  changed_when: true
+
+- name: Wait for MariaDB to listen on {{ db_ip }}:{{ db_port }}
+  ansible.builtin.wait_for:
+    host: "{{ db_ip }}"
+    port: "{{ db_port }}"
+    timeout: 20
+
+- name: Create application database ({{ db_name }})
+  community.mysql.mysql_db:
+    name: "{{ db_name }}"
+    state: present
+    login_unix_socket: /var/lib/mysql/mysql.sock
+
+- name: Create application database user restricted to private DB subnet (10.10.20.%)
+  community.mysql.mysql_user:
+    name: "{{ db_user }}"
+    password: "{{ db_password }}"
+    host: "10.10.20.%"
+    priv: "{{ db_name }}.*:ALL"
+    state: present
+    login_unix_socket: /var/lib/mysql/mysql.sock
+  no_log: true

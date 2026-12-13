@@ -1,23 +1,52 @@
 ---
-- name: Apply baseline configuration to all lab nodes
+- name: 1. Apply baseline configuration and data-plane /etc/hosts to all nodes
   hosts: all
   become: true
   roles:
     - role: common
       tags: [baseline]
 
-- name: Deploy database secrets
+- name: 2. Configure isolated MariaDB database on rocky1
   hosts: db
   become: true
-  tasks:
-    - name: Write database credentials file
-      ansible.builtin.copy:
-        dest: /opt/ops/config/db.env
-        owner: ansible
-        group: ansible
-        mode: "0600"
-        content: |
-          DB_USER={{ db_user }}
-          DB_PASSWORD={{ db_password }}
-      no_log: true
-      tags: [secrets]
+  roles:
+    - role: mariadb
+      tags: [db]
+
+- name: 3. Deploy stateless Flask + Gunicorn backends on ubuntu1 & ubuntu2
+  hosts: web
+  become: true
+  roles:
+    - role: backend
+      tags: [backend]
+
+- name: 4. Configure Nginx frontend & Round-Robin reverse proxy on alpine1
+  hosts: edge
+  become: true
+  roles:
+    - role: nginx
+      tags: [edge]
+
+# ---
+# - name: Apply baseline configuration to all lab nodes
+#   hosts: all
+#   become: true
+#   roles:
+#     - role: common
+#       tags: [baseline]
+
+# - name: Deploy database secrets
+#   hosts: db
+#   become: true
+#   tasks:
+#     - name: Write database credentials file
+#       ansible.builtin.copy:
+#         dest: /opt/ops/config/db.env
+#         owner: ansible
+#         group: ansible
+#         mode: "0600"
+#         content: |
+#           DB_USER={{ db_user }}
+#           DB_PASSWORD={{ db_password }}
+#       no_log: true
+#       tags: [secrets]

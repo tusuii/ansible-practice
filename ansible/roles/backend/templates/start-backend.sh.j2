@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd /opt/task-backend
+set -a
+source /opt/task-backend/.env
+set +a
+
+exec /opt/task-backend/venv/bin/gunicorn \
+  --workers 2 \
+  --bind 0.0.0.0:8000 \
+  --pid /opt/task-backend/gunicorn.pid \
+  --access-logfile /opt/ops/logs/gunicorn-access.log \
+  --error-logfile /opt/ops/logs/gunicorn-error.log \
+  --daemon \
+  app:app

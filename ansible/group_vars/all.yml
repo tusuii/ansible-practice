@@ -4,3 +4,9 @@ common_packages:
   - git
   - jq
   - tree
+
+# Shared Task Manager database configuration
+db_host: rocky-db
+db_port: 3306
+db_name: taskdb
+db_user: taskuser

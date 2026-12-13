@@ -1,0 +1,7 @@
+#SPDX-License-Identifier: MIT-0
+---
+# handlers file for roles/nginx
+- name: Reload nginx
+  ansible.builtin.command:
+    cmd: nginx -s reload
+  changed_when: true

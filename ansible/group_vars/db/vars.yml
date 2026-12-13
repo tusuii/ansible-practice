@@ -1,4 +1,9 @@
 ---
 server_role: database-primary
-db_user: app_admin
 db_password: "{{ vault_db_password }}"
+db_root_password: "{{ vault_db_password }}"
+
+# ---
+# server_role: database-primary
+# db_user: app_admin
+# db_password: "{{ vault_db_password }}"

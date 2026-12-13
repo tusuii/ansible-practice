@@ -1,0 +1,82 @@
+#SPDX-License-Identifier: MIT-0
+---
+# tasks file for roles/backend
+- name: Install Python venv and pip packages on Ubuntu
+  ansible.builtin.apt:
+    name:
+      - python3-venv
+      - python3-pip
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Create backend application directory
+  ansible.builtin.file:
+    path: /opt/task-backend
+    state: directory
+    owner: ansible
+    group: ansible
+    mode: "0755"
+
+- name: Deploy Flask backend source files
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../app/backend/{{ item }}"
+    dest: "/opt/task-backend/{{ item }}"
+    owner: ansible
+    group: ansible
+    mode: "0644"
+  loop:
+    - app.py
+    - requirements.txt
+  notify: Restart gunicorn
+
+- name: Install Python dependencies inside virtualenv
+  ansible.builtin.pip:
+    requirements: /opt/task-backend/requirements.txt
+    virtualenv: /opt/task-backend/venv
+    virtualenv_command: python3 -m venv
+    extra_args: "--timeout 120 --retries 5"
+  become_user: ansible
+  retries: 3
+  delay: 3
+  register: pip_install
+  until: pip_install is succeeded
+
+- name: Render database connection environment file (.env)
+  ansible.builtin.template:
+    src: backend.env.j2
+    dest: /opt/task-backend/.env
+    owner: ansible
+    group: ansible
+    mode: "0600"
+  no_log: true
+  notify: Restart gunicorn
+
+- name: Render Gunicorn startup script
+  ansible.builtin.template:
+    src: start-backend.sh.j2
+    dest: /opt/task-backend/start-backend.sh
+    owner: ansible
+    group: ansible
+    mode: "0750"
+  notify: Restart gunicorn
+
+- name: Check if Gunicorn is currently running
+  ansible.builtin.shell: |
+    [ -f /opt/task-backend/gunicorn.pid ] && kill -0 "$(cat /opt/task-backend/gunicorn.pid)" 2>/dev/null
+  register: gunicorn_status
+  changed_when: false
+  failed_when: false
+
+- name: Start Gunicorn daemon if not running
+  ansible.builtin.command:
+    cmd: /opt/task-backend/start-backend.sh
+  become_user: ansible
+  when: gunicorn_status.rc != 0
+  changed_when: true
+
+- name: Wait for Flask backend to listen on port 8000
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: 8000
+    timeout: 15

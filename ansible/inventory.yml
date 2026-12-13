@@ -4,15 +4,44 @@ all:
       hosts:
         ubuntu1:
           ansible_host: 172.30.30.11
+          public_ip: 10.10.10.11
+          db_ip: 10.10.20.11
         ubuntu2:
           ansible_host: 172.30.30.12
+          public_ip: 10.10.10.12
+          db_ip: 10.10.20.12
 
     db:
       hosts:
         rocky1:
-          ansible_host: 172.30.30.21
+          ansible_host: 10.10.20.21
+          db_ip: 10.10.20.21
+          ansible_ssh_common_args: >-
+            -o ProxyCommand="ssh -i ./keys/clab_id_ed25519 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -W %h:%p ansible@172.30.30.11"
 
     edge:
       hosts:
         alpine1:
           ansible_host: 172.30.30.31
+          public_ip: 10.10.10.31
+          
+# ----------------old code
+
+# all:
+#   children:
+#     web:
+#       hosts:
+#         ubuntu1:
+#           ansible_host: 172.30.30.11
+#         ubuntu2:
+#           ansible_host: 172.30.30.12
+
+#     db:
+#       hosts:
+#         rocky1:
+#           ansible_host: 172.30.30.21
+
+#     edge:
+#       hosts:
+#         alpine1:
+#           ansible_host: 172.30.30.31
