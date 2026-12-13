@@ -4,6 +4,9 @@ A production-style **Ansible** automation lab running on a **Debian Linux** cont
 
 The repository progresses from foundational multi-OS configuration management (**Phase 1**) to a complete, network-isolated 3-tier microservices deployment (**Level 1: Multi-User Task Manager**) featuring Nginx Round-Robin load balancing, stateless Flask/Gunicorn REST APIs, and an air-gapped MariaDB database managed over an SSH bastion (`ProxyCommand`).
 
+
+![lab 1 topology](docs/ansible-lab.svg)
+
 ---
 
 ## Table of Contents
